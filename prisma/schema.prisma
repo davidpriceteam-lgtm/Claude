@@ -1,0 +1,59 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  drivers      Driver[]
+  riders       Rider[]
+}
+
+model Event {
+  id          Int      @id @default(autoincrement())
+  slug        String   @unique
+  adminToken  String   @unique
+  name        String
+  date        String
+  venue       String
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  drivers     Driver[]
+  riders      Rider[]
+}
+
+model Driver {
+  id         Int     @id @default(autoincrement())
+  userId     Int
+  user       User    @relation(fields: [userId], references: [id])
+  eventId    Int
+  event      Event   @relation(fields: [eventId], references: [id])
+  seats      Int
+  pickupArea String
+  lat        Float?
+  lng        Float?
+  notes      String  @default("")
+  riders     Rider[]
+}
+
+model Rider {
+  id             Int     @id @default(autoincrement())
+  userId         Int
+  user           User    @relation(fields: [userId], references: [id])
+  eventId        Int
+  event          Event   @relation(fields: [eventId], references: [id])
+  pickupLocation String
+  lat            Float?
+  lng            Float?
+  notes          String  @default("")
+  driverId       Int?
+  driver         Driver? @relation(fields: [driverId], references: [id])
+}
