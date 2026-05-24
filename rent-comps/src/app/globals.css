@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+html,
+body,
+#__next {
+  height: 100%;
+}
+
+body {
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Leaflet pane sits above Tailwind's default stacking context */
+.leaflet-container {
+  background: #0b1220;
+}
