@@ -1,13 +1,21 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import AddressEntry from "@/components/AddressEntry";
 import SubjectForm from "@/components/SubjectForm";
 import CompTable from "@/components/CompTable";
 import SuggestionReview from "@/components/SuggestionReview";
 import ManualCompDialog from "@/components/ManualCompDialog";
+import DealBar from "@/components/DealBar";
 import { haversineMiles } from "@/lib/distance";
+import {
+  loadState,
+  newDeal,
+  saveState,
+  sortDealsByRecency,
+  type Deal,
+} from "@/lib/storage";
 import type {
   Comp,
   CompCandidate,
@@ -33,13 +41,95 @@ function defaultUnit(): UnitMixRow {
 }
 
 export default function Home() {
-  const [subject, setSubject] = useState<Subject | null>(null);
-  const [comps, setComps] = useState<Comp[]>([]);
+  const [deals, setDeals] = useState<Record<string, Deal>>({});
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
   const [queue, setQueue] = useState<CompCandidate[]>([]);
   const [reviewing, setReviewing] = useState<CompCandidate | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+
+  // Hydrate from localStorage on first client render.
+  useEffect(() => {
+    const loaded = loadState();
+    if (loaded) {
+      const map: Record<string, Deal> = {};
+      for (const d of loaded.deals) map[d.id] = d;
+      setDeals(map);
+      setCurrentId(
+        loaded.currentId && map[loaded.currentId] ? loaded.currentId : null,
+      );
+    }
+    setHydrated(true);
+  }, []);
+
+  // Auto-save on any change.
+  useEffect(() => {
+    if (!hydrated) return;
+    saveState({
+      version: 1,
+      deals: Object.values(deals),
+      currentId,
+    });
+  }, [deals, currentId, hydrated]);
+
+  const current = currentId ? deals[currentId] ?? null : null;
+  const subject = current?.subject ?? null;
+  const comps = useMemo(() => current?.comps ?? [], [current]);
+  const dealList = useMemo(
+    () => sortDealsByRecency(Object.values(deals)),
+    [deals],
+  );
+
+  const patchCurrent = useCallback(
+    (patch: Partial<Deal>) => {
+      setDeals((prev) => {
+        if (!currentId || !prev[currentId]) return prev;
+        return {
+          ...prev,
+          [currentId]: {
+            ...prev[currentId],
+            ...patch,
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    },
+    [currentId],
+  );
+
+  const setSubject = useCallback(
+    (next: Subject) => {
+      patchCurrent({ subject: next });
+    },
+    [patchCurrent],
+  );
+
+  const setComps = useCallback(
+    (updater: (prev: Comp[]) => Comp[]) => {
+      setDeals((prev) => {
+        if (!currentId || !prev[currentId]) return prev;
+        const cur = prev[currentId];
+        return {
+          ...prev,
+          [currentId]: {
+            ...cur,
+            comps: updater(cur.comps),
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    },
+    [currentId],
+  );
+
+  const clearTransient = useCallback(() => {
+    setQueue([]);
+    setReviewing(null);
+    setSearchError(null);
+  }, []);
 
   const handleAddress = useCallback(async (address: string) => {
     const res = await fetch("/api/geocode", {
@@ -52,15 +142,16 @@ export default function Home() {
       throw new Error(body.error ?? "Geocode failed");
     }
     const result = (await res.json()) as Coords & { displayName: string };
-    setSubject({
+    const subject: Subject = {
       address: result.displayName || address,
       coords: { lat: result.lat, lng: result.lng },
       units: [defaultUnit()],
-    });
-    setComps([]);
-    setQueue([]);
-    setReviewing(null);
-  }, []);
+    };
+    const deal = newDeal(subject.address, subject);
+    setDeals((prev) => ({ ...prev, [deal.id]: deal }));
+    setCurrentId(deal.id);
+    clearTransient();
+  }, [clearTransient]);
 
   const findComps = useCallback(async () => {
     if (!subject) return;
@@ -135,7 +226,7 @@ export default function Home() {
       },
     ]);
     advance(candidate);
-  }, [reviewing, advance]);
+  }, [reviewing, advance, setComps]);
 
   const rejectCandidate = useCallback(() => {
     if (!reviewing) return;
@@ -147,13 +238,19 @@ export default function Home() {
     setReviewing(null);
   }, []);
 
-  const updateComp = useCallback((id: string, patch: Partial<Comp>) => {
-    setComps((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-  }, []);
+  const updateComp = useCallback(
+    (id: string, patch: Partial<Comp>) => {
+      setComps((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    },
+    [setComps],
+  );
 
-  const removeComp = useCallback((id: string) => {
-    setComps((prev) => prev.filter((c) => c.id !== id));
-  }, []);
+  const removeComp = useCallback(
+    (id: string) => {
+      setComps((prev) => prev.filter((c) => c.id !== id));
+    },
+    [setComps],
+  );
 
   const addManualComp = useCallback(
     async (
@@ -191,16 +288,50 @@ export default function Home() {
         },
       ]);
     },
-    [subject],
+    [subject, setComps],
   );
 
-  const reset = useCallback(() => {
-    setSubject(null);
-    setComps([]);
-    setQueue([]);
-    setReviewing(null);
-    setSearchError(null);
-  }, []);
+  const selectDeal = useCallback(
+    (id: string) => {
+      if (!deals[id]) return;
+      setCurrentId(id);
+      clearTransient();
+    },
+    [deals, clearTransient],
+  );
+
+  const newDealAction = useCallback(() => {
+    setCurrentId(null);
+    clearTransient();
+  }, [clearTransient]);
+
+  const renameDeal = useCallback(
+    (id: string, name: string) => {
+      setDeals((prev) => {
+        if (!prev[id]) return prev;
+        return {
+          ...prev,
+          [id]: { ...prev[id], name, updatedAt: Date.now() },
+        };
+      });
+    },
+    [],
+  );
+
+  const deleteDeal = useCallback(
+    (id: string) => {
+      setDeals((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      if (currentId === id) {
+        setCurrentId(null);
+        clearTransient();
+      }
+    },
+    [currentId, clearTransient],
+  );
 
   const stats = useMemo(() => {
     if (comps.length === 0) return null;
@@ -219,8 +350,18 @@ export default function Home() {
     };
   }, [comps]);
 
-  if (!subject) {
-    return <AddressEntry onSubmit={handleAddress} />;
+  if (!hydrated) {
+    return <div className="h-full bg-slate-950" />;
+  }
+
+  if (!current) {
+    return (
+      <AddressEntry
+        onSubmit={handleAddress}
+        recentDeals={dealList}
+        onPickDeal={selectDeal}
+      />
+    );
   }
 
   return (
@@ -242,23 +383,35 @@ export default function Home() {
       </div>
 
       <div className="flex h-full flex-col border-l border-slate-800 bg-slate-950">
-        <SubjectForm
-          subject={subject}
-          onChange={setSubject}
-          onReset={reset}
+        <DealBar
+          deals={dealList}
+          currentId={currentId}
+          onSelect={selectDeal}
+          onNew={newDealAction}
+          onRename={renameDeal}
+          onDelete={deleteDeal}
         />
+
+        {subject && (
+          <SubjectForm
+            subject={subject}
+            onChange={setSubject}
+            onReset={newDealAction}
+          />
+        )}
 
         <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-2">
           <button
             onClick={findComps}
-            disabled={searching}
+            disabled={searching || !subject}
             className="rounded bg-cyan-500 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-cyan-400 disabled:opacity-50"
           >
             {searching ? "Searching..." : "Find comps (5 mi)"}
           </button>
           <button
             onClick={() => setManualOpen(true)}
-            className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+            disabled={!subject}
+            className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
           >
             + Add manual comp
           </button>
@@ -268,9 +421,7 @@ export default function Home() {
               {stats.avgRent != null && (
                 <> · avg ${Math.round(stats.avgRent).toLocaleString()}</>
               )}
-              {stats.avgPsf != null && (
-                <> · ${stats.avgPsf.toFixed(2)}/sf</>
-              )}
+              {stats.avgPsf != null && <> · ${stats.avgPsf.toFixed(2)}/sf</>}
             </div>
           )}
         </div>
@@ -282,11 +433,7 @@ export default function Home() {
         )}
 
         <div className="min-h-0 flex-1">
-          <CompTable
-            comps={comps}
-            onChange={updateComp}
-            onRemove={removeComp}
-          />
+          <CompTable comps={comps} onChange={updateComp} onRemove={removeComp} />
         </div>
       </div>
 

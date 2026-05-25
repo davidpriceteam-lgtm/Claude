@@ -1,12 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import type { Deal } from "@/lib/storage";
 
 interface Props {
   onSubmit: (address: string) => Promise<void>;
+  recentDeals?: Deal[];
+  onPickDeal?: (id: string) => void;
 }
 
-export default function AddressEntry({ onSubmit }: Props) {
+export default function AddressEntry({
+  onSubmit,
+  recentDeals = [],
+  onPickDeal,
+}: Props) {
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +62,32 @@ export default function AddressEntry({ onSubmit }: Props) {
           The address becomes the subject property. A 5-mile search radius will
           be centered on it.
         </p>
+
+        {recentDeals.length > 0 && onPickDeal && (
+          <div className="mt-8 border-t border-slate-800 pt-6">
+            <div className="mb-2 text-xs uppercase tracking-wider text-slate-500">
+              Or resume a saved deal
+            </div>
+            <div className="flex flex-col gap-1">
+              {recentDeals.slice(0, 6).map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => onPickDeal(d.id)}
+                  className="flex items-baseline justify-between gap-3 rounded border border-slate-800 px-3 py-2 text-left hover:bg-slate-900"
+                >
+                  <span className="truncate text-sm text-slate-200">
+                    {d.name}
+                  </span>
+                  <span className="whitespace-nowrap text-[10px] text-slate-500">
+                    {d.comps.length} comp{d.comps.length === 1 ? "" : "s"} ·{" "}
+                    {new Date(d.updatedAt).toLocaleDateString()}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </form>
     </div>
   );
